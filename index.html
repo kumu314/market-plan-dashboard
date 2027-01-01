@@ -1338,18 +1338,34 @@ function restorePersistedImport(){if(!CAP.storage)return null;
     if(saved.margin)MARGIN={...MARGIN,...saved.margin};
     rows=saved.rows;estInfo=saved.estInfo||null;
     return saved.detail||'上次导入数据'}catch(e){return null}}
-const parseNum=v=>{if(v===null||v===undefined||v==='')return null;
-  const n=+String(v).replace(/[,%¥￥\s]/g,'');return isNaN(n)?null:n};
+/* BEGIN import values: also exercised by the offline Node tests. */
+const blank=v=>v===null||v===undefined||String(v).trim()==='';
+const parseNum=v=>{
+  if(blank(v))return null;
+  const text=String(v).trim().replace(/^[¥￥]\s*/,'');
+  if(!/^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text))return null;
+  const n=Number(text.replace(/,/g,''));return Number.isFinite(n)?n:null;
+};
 function normMonth(v){
-  if(v instanceof Date&&!isNaN(v))return v.getFullYear()+'-'+String(v.getMonth()+1).padStart(2,'0');
-  if(typeof v==='number'&&v>20000&&v<80000){ /* Excel 日期序列号（1900 系统） */
-    const d=new Date(Date.UTC(1899,11,30)+Math.round(v)*86400000);
-    return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')}
-  const s=String(v===null||v===undefined?'':v).trim();
-  let m=s.match(/(\d{4})\s*年\s*(\d{1,2})\s*月/);if(m)return m[1]+'-'+String(+m[2]).padStart(2,'0');
-  m=s.match(/(\d{4})[-\/.](\d{1,2})(?:[-\/.]\d{1,2})?/);if(m)return m[1]+'-'+String(+m[2]).padStart(2,'0');
-  m=s.match(/^(\d{1,2})月?$/);if(m)return '2026-'+String(+m[1]).padStart(2,'0');
-  return s}
+  const monthKey=(year,month,day=1)=>{
+    const leap=year%4===0&&(year%100!==0||year%400===0);
+    const days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+    return year>0&&month>=1&&month<=12&&day>=1&&day<=days[month-1]
+      ?String(year).padStart(4,'0')+'-'+String(month).padStart(2,'0'):'';
+  };
+  if(v instanceof Date&&!isNaN(v))return monthKey(v.getFullYear(),v.getMonth()+1);
+  if(typeof v==='number'&&v>20000&&v<80000){
+    // Excel's fractional day is a time, not a reason to round up to tomorrow.
+    const d=new Date(Date.UTC(1899,11,30)+Math.floor(v)*86400000);
+    return monthKey(d.getUTCFullYear(),d.getUTCMonth()+1);
+  }
+  const s=String(v??'').trim();
+  let m=s.match(/^(\d{4})\s*年\s*(\d{1,2})\s*月(?:\s*(\d{1,2})\s*日)?$/);
+  if(!m)m=s.match(/^(\d{4})[-\/.](\d{1,2})(?:[-\/.](\d{1,2}))?$/);
+  if(m)return monthKey(+m[1],+m[2],m[3]===undefined?1:+m[3]);
+  m=s.match(/^(\d{1,2})月?$/);return m?monthKey(2026,+m[1]):'';
+}
+/* END import values */
 function prepareImport(recs,fileName){
   if(!recs.length){banner('文件里没有数据行。');return}
   const headers=Object.keys(recs[0]);
@@ -1371,6 +1387,9 @@ function prepareImport(recs,fileName){
     const basisRaw=String(g('inventory_basis')||'').trim();
     const basis=/成本|cost/i.test(basisRaw)?'cost':/货值|value|零售/i.test(basisRaw)?'value':declaredBasis;
     const bad=[];
+    for(const field of ['orders','inventory','warehouse_inv']){
+      if(!blank(g(field))&&parseNum(g(field))===null)bad.push(field+' 不是有限数值');
+    }
     if(plan<=0)bad.push('计划≤0（达成率无定义）');
     if(actual<0)bad.push('实际为负数');
     if(ordersRaw!==null&&ordersRaw<0)bad.push('订单为负数');
